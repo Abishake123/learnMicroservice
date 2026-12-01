@@ -1,0 +1,63 @@
+# ShopLite — run everything with:  docker compose up --build
+services:
+  catalog-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: catalog
+      POSTGRES_USER: catalog
+      POSTGRES_PASSWORD: catalog   # local learning only; real secrets come in Phase 6
+    ports:
+      - "5433:5432"                # host 5433 -> avoids clashing with any local Postgres
+    volumes:
+      - catalog-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catalog -d catalog"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  catalog:
+    build: ./catalog
+    ports:
+      - "8091:8091"
+    environment:
+      SPRING_PROFILES_ACTIVE: postgres
+      DB_URL: jdbc:postgresql://catalog-db:5432/catalog   # service name = DNS name on the compose network
+      DB_USER: catalog
+      DB_PASSWORD: catalog
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+
+  order-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: order
+      POSTGRES_PASSWORD: order
+    ports:
+      - "5434:5432"
+    volumes:
+      - order-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U order -d orders"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  order:
+    build: ./order
+    ports:
+      - "8092:8092"
+    environment:
+      SPRING_PROFILES_ACTIVE: postgres
+      DB_URL: jdbc:postgresql://order-db:5432/orders
+      DB_USER: order
+      DB_PASSWORD: order
+    depends_on:
+      order-db:
+        condition: service_healthy
+
+volumes:
+  catalog-db-data:
+  order-db-data:
