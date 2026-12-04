@@ -74,7 +74,7 @@ Learning-only tuning (never copy to production):
 
 ### Step 5 — Run
 ```bash
-cd ~/Desktop/learn/microservice/shoplite/discovery-server
+cd shoplite/discovery-server
 ./mvnw spring-boot:run
 ```
 Dashboard: http://localhost:8761 · Health: http://localhost:8761/actuator/health

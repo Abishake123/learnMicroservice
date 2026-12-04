@@ -70,7 +70,7 @@ Core scenario: *place order → reserve stock → charge payment → notify user
 
 ## Phase 2 — Communication & Edge (Beginner)
 **Goal:** services find and call each other through one entry point.
-- [ ] Sync calls: `RestClient` / `WebClient` / OpenFeign; timeouts always set
+- [~] Sync calls: `RestClient` / `WebClient` / OpenFeign; timeouts always set — `RestClient` + timeouts done in `rest-communication/`
 - [~] Service discovery (Eureka, then compare with K8s DNS)
   - [x] Eureka **server** — `shoplite/discovery-server` (:8761), guide `notes/phase2-01-eureka-server.md`
   - [x] Eureka **clients** — `catalog` and `order` register
@@ -79,7 +79,7 @@ Core scenario: *place order → reserve stock → charge payment → notify user
 - [ ] Spring Cloud Gateway: routing, filters, rate limiting basics
 - [ ] Centralized config (Spring Cloud Config or Compose/K8s configmaps)
 - [ ] API design: versioning, error format (RFC 7807 ProblemDetail), pagination
-- [ ] Order → Catalog price lookup over HTTP
+- [x] Order → Catalog price lookup over HTTP — `rest-communication/` (manual URL; Eureka-based call still pending)
 
 **Exit test:** client hits only the gateway; killing and restarting a service instance doesn't need config edits.
 
@@ -196,13 +196,14 @@ Core scenario: *place order → reserve stock → charge payment → notify user
 | Day | Date | Topic | Outcome / notes |
 |-----|------|-------|-----------------|
 | 1–4 | – | Monolith vs microservices, architecture patterns (theory) | Phase 0 complete |
-| 5 | 2026-11-22 | Roadmap created; folder `~/Desktop/learn/microservice/` set as home for all notes + code | Phase 1 kickoff; Docker missing |
+| 5 | 2026-11-22 | Roadmap created; folder `` set as home for all notes + code | Phase 1 kickoff; Docker missing |
 | 5 | 2026-11-22 | Built `catalog` service (Spring Boot 4.0.10, Java 17) | Verified with curl: 201/204/400/404/409. Docker install needs sudo password — run manually |
 | 5 | 2026-11-22 | Dockerfile + Compose for catalog + Postgres | Verified: data survives catalog restart; image 564MB, runs as non-root |
 | 5 | 2026-11-22 | Built `order` service + order-db; ADR-001 | Verified create/cancel/400/404/409; each DB holds only its own tables |
 | – | 2026-11-30 | Phase 2 started: Eureka server (run with Java, no Docker) | Verified register/heartbeat/query/deregister/expiry via REST. Phase 1 self-check questions still open |
 | – | 2026-12-01 | Switched catalog + order default DB to local MySQL (schema + user per service) | Verified on MySQL 9.2: create product/order, data survives restart, order_app denied on catalog schema |
 | – | 2026-12-01 | catalog + order added as Eureka clients | Verified register (UP) and deregister on clean stop |
+| – | 2026-12-04 | New project `rest-communication/`: order calls catalog by configured URL | Verified with in-memory DB: 201, 422, 503 (down and timeout). MySQL run pending |
 
 ## Open Questions / Weak Spots
 - (add things that confused you here; we revisit them)

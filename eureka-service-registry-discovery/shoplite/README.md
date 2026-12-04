@@ -56,7 +56,7 @@ sequenceDiagram
 ```
 It needs a `@LoadBalanced` `RestClient.Builder` (or OpenFeign) in `order`.
 
-> Paths in this guide are relative to the `eureka-service-registry-discovery` folder; each `cd` starts from there.
+> Paths in this guide are relative to the `eureka-service-registry-discovery` folder.
 > The database script in step 2 runs from inside `shoplite/`.
 
 ## 1. Prerequisites
@@ -69,8 +69,8 @@ Asks for your MySQL **root** password. No output means success.
 ```bash
 /usr/local/mysql/bin/mysql -u root -p < db/init-mysql.sql
 ```
-Creates one schema and one user per service. The passwords are the placeholder `changeme`: change them in
-that file, and set `DB_PASSWORD` in each service's tab. `DB_URL` and `DB_USER` can be overridden too. Tables are created by Hibernate on first start.
+Creates one schema and one user per service. Passwords there are the placeholder `changeme`: set your own and pass `DB_PASSWORD`; override with
+`DB_URL`, `DB_USER`, `DB_PASSWORD`. Tables are created by Hibernate on first start.
 
 ## 3. Start the application
 Use **one terminal tab per service**. Start Eureka first.

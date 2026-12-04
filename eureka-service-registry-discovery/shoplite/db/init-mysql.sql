@@ -1,4 +1,4 @@
--- ShopLite local MySQL setup. Replace 'changeme', then set DB_PASSWORD to match when starting each service.
+-- ShopLite local MySQL setup. Replace 'changeme', then set DB_PASSWORD to match.
 -- One schema AND one user per service: each user can touch only its own database.
 
 CREATE DATABASE IF NOT EXISTS shoplite_catalog;
