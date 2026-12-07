@@ -205,6 +205,7 @@ Core scenario: *place order → reserve stock → charge payment → notify user
 | – | 2026-12-01 | catalog + order added as Eureka clients | Verified register (UP) and deregister on clean stop |
 | – | 2026-12-04 | New project `rest-communication/`: order calls catalog by configured URL | Verified with in-memory DB: 201, 422, 503 (down and timeout). MySQL run pending |
 | – | 2026-12-07 | Lesson 02: order calls catalog through Eureka | Verified on MySQL: calls split across 2 instances; crash gives temporary 503s; none registered gives 503 |
+| – | 2026-12-08 | Lesson 03: load balancer strategies with 3 catalog copies | Verified round robin, random, weighted, remove/add, crash. Verified by user; tagged lesson-03-lb-strategies |
 
 ## Open Questions / Weak Spots
 - (add things that confused you here; we revisit them)

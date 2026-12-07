@@ -25,6 +25,16 @@ public class CatalogClient {
         this.restClient = builder.baseUrl("http://catalog").build();
     }
 
+    /** Used by the load balancer demo: which copy answered this request? */
+    public String whoServes(Long productId) {
+        return restClient.get()
+                .uri("/api/v1/products/{id}", productId)
+                .retrieve()
+                .toBodilessEntity()
+                .getHeaders()
+                .getFirst("X-Served-By");
+    }
+
     public ProductDto getProduct(Long id) {
         try {
             var response = restClient.get()
