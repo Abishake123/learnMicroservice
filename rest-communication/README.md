@@ -29,8 +29,8 @@ sequenceDiagram
 | `client/CatalogClient.java` | `RestClient` call, timeouts, error mapping |
 | `order/OrderService.java` | calls the client, then saves (no DB transaction during the HTTP call) |
 
-> Run these commands from the repository root. MySQL passwords are the placeholder `changeme`:
-> set your own in `db/init-mysql.sql` and pass `DB_PASSWORD` when starting each service.
+> Run these commands from the repository root. The script and services use the placeholder password
+> `changeme`; if you change it, set `DB_PASSWORD` when starting each service.
 
 ## 1. One-time database setup (asks for MySQL root password)
 ```bash

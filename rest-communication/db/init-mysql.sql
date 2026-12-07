@@ -1,4 +1,4 @@
--- Local MySQL setup for the REST-communication project. Replace 'changeme', then set DB_PASSWORD to match.
+-- Local MySQL setup for the REST-communication project. Placeholder password 'changeme': local learning only.
 
 CREATE DATABASE IF NOT EXISTS rest_catalog;
 CREATE USER IF NOT EXISTS 'rest_catalog_app'@'localhost' IDENTIFIED BY 'changeme';
