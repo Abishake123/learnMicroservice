@@ -46,8 +46,10 @@ public class CatalogClient {
         } catch (HttpClientErrorException.NotFound e) {
             throw new UnknownProductException("Product " + id + " does not exist in catalog");
         } catch (ResourceAccessException e) { // refused or timeout
+            log.warn("Call to catalog failed: {}", e.getMessage());
             throw new DownstreamException(HttpStatus.SERVICE_UNAVAILABLE, "catalog is unavailable", e);
         } catch (IllegalStateException e) {   // load balancer: no instance of catalog registered
+            log.warn("Call to catalog failed: {}", e.getMessage());
             throw new DownstreamException(HttpStatus.SERVICE_UNAVAILABLE, "catalog is unavailable", e);
         } catch (RestClientException e) {     // any other bad answer
             throw new DownstreamException(HttpStatus.BAD_GATEWAY, "catalog returned an error", e);
