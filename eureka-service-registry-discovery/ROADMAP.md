@@ -75,6 +75,7 @@ Core scenario: *place order → reserve stock → charge payment → notify user
   - [x] Eureka **server** — `shoplite/discovery-server` (:8761), guide `notes/phase2-01-eureka-server.md`
   - [x] Eureka **clients** — `catalog` and `order` register
   - [x] `order` discovers and calls `catalog` by name (lesson 02, `@LoadBalanced RestClient`, 2 instances)
+  - [x] OpenFeign: `order` calls `catalog` through a `@FeignClient` interface (lesson 04)
   - [ ] Compare with K8s DNS
 - [ ] Spring Cloud Gateway: routing, filters, rate limiting basics
 - [ ] Centralized config (Spring Cloud Config or Compose/K8s configmaps)
@@ -206,6 +207,7 @@ Core scenario: *place order → reserve stock → charge payment → notify user
 | – | 2026-12-04 | New project `rest-communication/`: order calls catalog by configured URL | Verified with in-memory DB: 201, 422, 503 (down and timeout). MySQL run pending |
 | – | 2026-12-07 | Lesson 02: order calls catalog through Eureka | Verified on MySQL: calls split across 2 instances; crash gives temporary 503s; none registered gives 503 |
 | – | 2026-12-08 | Lesson 03: load balancer strategies with 3 catalog copies | Verified round robin, random, weighted, remove/add, crash. Verified by user; tagged lesson-03-lb-strategies |
+| – | 2026-12-10 | Lesson 04: OpenFeign replaces the hand-written RestClient in order | Verified on MySQL: round robin across 2 copies, random, weighted, 8 failure scenarios, request logging |
 
 ## Open Questions / Weak Spots
 - (add things that confused you here; we revisit them)

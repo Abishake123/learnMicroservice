@@ -1,75 +1,150 @@
-# ShopLite — Lesson 03: how Spring Cloud LoadBalancer chooses an instance
+# ShopLite — Lesson 04: calling a service with OpenFeign
 
 Roadmap: [`../ROADMAP.md`](../ROADMAP.md)
 
-**Contents:** [About](#1-what-this-lesson-is-about) · [How it works](#2-how-it-works) · [Code](#3-code-to-read) ·
-[Setup](#4-setup-once) · [Run](#5-run-it) · [Two copies + POST](#6-walkthrough-two-copies-one-post) ·
-[Strategies](#7-experiments-strategies) · [Failure scenarios](#8-failure-scenarios) · [Stop](#9-stop-everything) ·
-[Troubleshooting](#10-troubleshooting) · [Quiz](#11-check-your-understanding)
+**Contents:** [About](#1-what-this-lesson-is-about) · [Why OpenFeign](#2-why-openfeign-the-issues-it-solves) ·
+[How it works](#3-how-it-works) · [Code](#4-code-to-read) · [Setup](#5-setup-once) ·
+[Run step by step](#6-run-it-step-by-step) · [Two copies + POST](#7-walkthrough-two-copies-one-post) ·
+[Experiments](#8-experiments) · [Failure scenarios](#9-failure-scenarios) · [Stop](#10-stop-everything) ·
+[Troubleshooting](#11-troubleshooting) · [Quiz](#12-check-your-understanding)
 
 ---
 
 ## 1. What this lesson is about
 
-You run **two or three copies of `catalog`**. Each time `order` calls `http://catalog/...`, something has to
-pick one. That is **Spring Cloud LoadBalancer**, running *inside* `order` (client-side load balancing).
-It replaces Netflix Ribbon, which is retired.
+In lesson 02 `order` called `catalog` with hand-written `RestClient` code: build the URL, send, read the
+answer, convert the JSON. That is the same plumbing for every endpoint of every service.
+
+**OpenFeign** removes it. You write an **interface** that describes the remote API, and Feign generates
+the HTTP client at startup, the same way Spring Data generates a repository from an interface.
 
 **After this lesson you can:**
-- see which copy served each request
-- switch between **round robin**, **random** and **weighted** choice
-- explain what happens when a copy is added, stopped or crashes
+- declare a remote service as a Java interface with `@FeignClient`
+- explain what Feign does for you and what it does not
+- set timeouts per client and watch the exact request Feign sends
+- predict what happens when a copy of the called service is stopped, crashed, frozen or missing
 
 | Lesson | Topic | Where |
 |--------|-------|-------|
 | 01 | Eureka server and clients | git tag `lesson-01-eureka` |
 | 02 | Calling a service by name | git tag `lesson-02-loadbalanced` |
-| 03 | How the instance is chosen | this guide |
+| 03 | How the instance is chosen | git tag `lesson-03-lb-strategies-v2` |
+| 04 | OpenFeign | this guide |
 
 | Service | Port | Job |
 |---------|------|-----|
 | discovery-server | 8761 | registry + dashboard |
 | catalog (2 or 3 copies) | 8091, 8191, 8291 | products; all share MySQL `shoplite_catalog` |
-| order | 8092 | calls catalog; MySQL `shoplite_order` |
+| order | 8092 | calls catalog through Feign; MySQL `shoplite_order` |
 
-## 2. How it works
+## 2. Why OpenFeign: the issues it solves
+
+Take the call from lesson 03. For **one** endpoint it looks fine:
+```java
+restClient.get()
+    .uri("/api/v1/products/{id}", id)
+    .retrieve()
+    .toEntity(ProductDto.class);
+```
+Now imagine `order` needs five endpoints of `catalog`, and `payment` and `shipping` need their own.
+
+| # | Issue with hand-written HTTP code | What OpenFeign does |
+|---|-----------------------------------|---------------------|
+| 1 | **Repetition.** Every endpoint repeats URL building, sending, status checks and JSON conversion. | You declare the endpoint once, as one method. |
+| 2 | **HTTP details leak into your code.** `RestClient`, URIs and headers appear next to business logic. | The caller sees `api.getProduct(1)`, a normal method call. |
+| 3 | **Path strings and types are loose.** URL pieces are glued together in many places, and the JSON type is given at every call. | The path sits once in an annotation, next to typed arguments and a typed return value. (A wrong path still fails at runtime with a `404`, but there is one place to fix.) |
+| 4 | **No single place shows what `catalog` offers.** The remote API is spread across the code. | The interface *is* the list of remote calls, and reads like documentation. |
+| 5 | **Settings are scattered.** Timeouts and logging are set in Java, client by client. | Per-client properties: `spring.cloud.openfeign.client.config.catalog.*`. |
+| 6 | **Hard to replace in tests.** A `RestClient` is awkward to fake. | An interface is trivial to mock. |
+
+The same idea you already know from Spring Data: you declare an interface and the framework writes
+the implementation.
+
+**Three methods, side by side**
+
+| Hand-written | OpenFeign |
+|---|---|
+| 3 methods of about 6 lines each, plus error handling | 3 lines in an interface |
+
+```java
+@FeignClient(name = "catalog", path = "/api/v1/products")
+public interface CatalogApi {
+    @GetMapping("/{id}")        ResponseEntity<ProductDto> getProduct(@PathVariable("id") Long id);
+    @GetMapping                 List<ProductDto> list();
+    @PostMapping                ProductDto create(@RequestBody ProductRequest request);
+}
+```
+(Only `getProduct` exists in our project; the other two show how little each extra endpoint costs.)
+
+**When to use it, and when not**
+- ✅ Many calls to the same service, or several services: the saving grows with every endpoint.
+- ✅ A team that wants the remote API visible as a Java interface.
+- ➖ A single one-off call: `RestClient` is just as short.
+- ❌ It does **not** give you retries, circuit breakers or fallbacks by itself. A crashed copy fails
+  exactly as in lesson 03 (Phase 3 adds those).
+- ➖ It is one more dependency. Spring also has a built-in way to declare HTTP interfaces
+  (`@HttpExchange`); the idea is the same.
+
+## 3. How it works
+
+**Before (lesson 03) and after (this lesson), the call to catalog:**
+
+| Lesson 03: `RestClient` | Lesson 04: OpenFeign |
+|---|---|
+| `restClient.get().uri("/api/v1/products/{id}", id).retrieve().toEntity(ProductDto.class)` | `api.getProduct(id)` |
+| URL, headers and JSON conversion written by you | declared once in an interface |
+| `@LoadBalanced` builder, base URL `http://catalog` | `@FeignClient(name = "catalog")` |
+| timeouts set in Java code | timeouts set in `application.properties` |
 
 ```mermaid
-flowchart LR
-    You -->|request| O[order]
-    O --> L{Spring Cloud<br/>LoadBalancer}
-    E[(Eureka)] -.->|list of instances| L
-    L -->|choice| A[catalog 8091]
-    L -.-> B[catalog 8191]
-    L -.-> C[catalog 8291]
+sequenceDiagram
+    participant S as OrderService
+    participant F as CatalogApi (Feign proxy)
+    participant L as LoadBalancer
+    participant E as Eureka list (cached)
+    participant C as catalog copy
+    S->>F: getProduct(1)
+    F->>L: GET http://catalog/api/v1/products/1
+    L->>E: instances of "catalog"
+    E-->>L: 8091, 8191
+    L-->>F: pick 8191 (round robin)
+    F->>C: GET http://localhost:8191/api/v1/products/1
+    C-->>F: 200 + JSON + X-Served-By
+    F-->>S: ResponseEntity of ProductDto
 ```
 
-For every call to `http://catalog/...`:
-1. **List:** get the instances of `catalog` (from the Eureka client's copy, cached 5s here, 35s by default).
-2. **Adjust:** optionally change that list, for example repeat heavier instances (weighted).
-3. **Choose:** pick one (round robin by default, or random).
-4. **Rewrite and send:** `http://catalog/...` becomes `http://localhost:8191/...`.
+Choosing the copy is still lesson 03's load balancer. Feign only replaces the code that builds and
+sends the request. Your `random` and `weighted` settings keep working.
 
-| Strategy | Rule | Turn it on |
-|----------|------|-----------|
-| Round robin | take turns | default, nothing to do |
-| Random | any copy each time | `--lb.strategy=random` (our own switch, see the code) |
-| Weighted round robin | heavier copies get more | `--spring.cloud.loadbalancer.configurations=weighted` (built in) plus a `weight` on the instance |
+**What Feign does not do:** retry a failed call or stop calling a broken service (circuit breaker).
+That is Phase 3. A crashed copy gives the same failures as in lesson 03.
 
-## 3. Code to read
+**Feign annotations at a glance**
 
-Java files are under `<service>/src/main/java/com/shoplite/<service>/`.
+| Annotation | Meaning |
+|------------|---------|
+| `@EnableFeignClients` | on the application class; tells Spring to find and implement Feign interfaces |
+| `@FeignClient(name = "catalog")` | the service name in Eureka; the load balancer turns it into a host and port |
+| `@FeignClient(path = "/api/v1/products")` | a prefix added to every method's path |
+| `@GetMapping`, `@PostMapping`, ... | the same Spring MVC annotations you already use, now describing a call you *make* |
+| `@PathVariable("id")`, `@RequestBody` | where each argument goes; write the name inside `@PathVariable` |
+| return type `ResponseEntity<T>` | gives you status and headers too; plain `T` gives only the body |
 
-| Service | File | What to notice |
-|---------|------|----------------|
-| order | `client/HttpClientConfig.java` | `@LoadBalanced` is what plugs the load balancer into `RestClient` |
-| order | `client/LoadBalancerConfig.java` | `@LoadBalancerClient(name = "catalog", ...)`: settings for one target service |
-| order | `client/CatalogLoadBalancerStrategy.java` | swaps round robin for `RandomLoadBalancer`; deliberately no `@Configuration` |
-| order | `demo/LoadBalancerDemoController.java` | teaching endpoint that counts who answered |
-| catalog | `common/ServedByFilter.java` | logs `>>> catalog:<port> handling ...` and adds `X-Served-By` |
-| order | `client/CatalogClient.java` | logs who answered, or why the call failed, and picks the HTTP status |
+## 4. Code to read
 
-## 4. Setup (once)
+Java files are under `order/src/main/java/com/shoplite/order/`.
+
+| File | What to notice |
+|------|----------------|
+| `client/CatalogApi.java` | **the whole HTTP client**: an interface with `@FeignClient` and `@GetMapping` |
+| `OrderApplication.java` | `@EnableFeignClients` makes Spring find and implement such interfaces |
+| `client/CatalogClient.java` | wraps the interface and turns Feign exceptions into our own (404 to 422, timeout to 503) |
+| `resources/application.properties` | the two `spring.cloud.openfeign.client.config.catalog.*` timeouts |
+| `pom.xml` | the new `spring-cloud-starter-openfeign` dependency |
+
+Removed from lesson 03: `HttpClientConfig.java` (the `RestClient` builders). Catalog is unchanged.
+
+## 5. Setup (once)
 
 > Every command with a path starts from the `eureka-service-registry-discovery` folder of your clone,
 > so open each new terminal tab there. If `mysql` is on your PATH, use it instead of the full path.
@@ -81,119 +156,137 @@ Create the databases and users. It asks for your MySQL **root** password; no out
 /usr/local/mysql/bin/mysql -u root -p < shoplite/db/init-mysql.sql
 ```
 The script and the services both use the placeholder password `changeme`, so no extra setup is needed.
-If you pick other passwords, or the users already exist with different ones, set `DB_PASSWORD` in each
-service's tab. `DB_URL` and `DB_USER` override the other defaults. Hibernate creates the tables.
+If the users already exist with other passwords, set `DB_PASSWORD` in each service's tab.
+Hibernate creates the tables.
 
-## 5. Run it
+## 6. Run it step by step
 
-Open these tabs in this order. **Skip tab 4 for the two-copy walkthrough (step 6) and the failure scenarios (step 8).** Ready means the log shows `Started ...Application`.
+Do each step and check the result before moving on.
 
-**Tab 1: Eureka**
+**Step 1: check the basics**
+```bash
+java -version
+```
+✅ Version 17 or higher. Then make sure MySQL is running and the ports are free:
+```bash
+lsof -nP -iTCP:8761 -iTCP:8091 -iTCP:8191 -iTCP:8291 -iTCP:8092 -sTCP:LISTEN
+```
+✅ No output means they are free.
+
+**Step 2: get this lesson's code**
+```bash
+git clone https://github.com/Abishake123/learnMicroservice.git
+```
+```bash
+cd learnMicroservice
+```
+```bash
+git switch --detach lesson-04-openfeign
+```
+Then open every terminal tab below in the `eureka-service-registry-discovery` folder of this clone.
+
+**Step 3: create the databases** (once): run the command in section 5. ✅ No output.
+
+**Step 4: Tab 1, the registry (Eureka)**
 ```bash
 cd shoplite/discovery-server && ./mvnw clean spring-boot:run
 ```
-**Tab 2: catalog copy A (8091)**
+✅ The log ends with `Started DiscoveryServerApplication`. Open http://localhost:8761: the list of
+instances is empty.
+
+**Step 5: Tab 2, catalog copy A (8091)**
 ```bash
 cd shoplite/catalog && ./mvnw clean spring-boot:run
 ```
-Wait until copy A has started before starting B and C (they share one build folder, so no `clean`).
+✅ The log shows `registration status: 204`, then `Started CatalogApplication`.
+Refresh the dashboard: `CATALOG` appears with one instance.
 
-**Tab 3: catalog copy B (8191)**
+**Step 6: Tab 3, catalog copy B (8191).** Wait until A has started; the copies share a build folder,
+so no `clean` here.
 ```bash
 cd shoplite/catalog && ./mvnw spring-boot:run -Dspring-boot.run.arguments=--server.port=8191
 ```
-**Tab 4: catalog copy C (8291), only for the strategy experiments (step 7)**
-```bash
-cd shoplite/catalog && ./mvnw spring-boot:run -Dspring-boot.run.arguments=--server.port=8291
-```
-**Tab 5: order**
+✅ `registration status: 204`. The dashboard now shows `CATALOG` with two instances.
+
+**Step 7: Tab 4, order**
 ```bash
 cd shoplite/order && ./mvnw clean spring-boot:run
 ```
-Wait about 10 seconds. Use a spare tab for the checks.
+✅ The log ends with `Started OrderApplication`, and the dashboard shows `ORDER`. Wait about
+10 seconds so `order` has fetched the list of catalog copies.
 
-## 6. Walkthrough: two copies, one POST
+**Step 8: send your first request** from a spare tab, as shown in section 7.
 
-Running: Eureka, catalog A (8091), catalog B (8191) and `order`. Both copies show on http://localhost:8761.
+Copy C (8291) is needed only for the weighted experiment.
 
-Each order with **one item** makes `order` call `catalog` **once**. Send this:
+## 7. Walkthrough: two copies, one POST
+
+An order with **one item** makes `order` call `catalog` **once**:
 ```bash
 curl -i -X POST localhost:8092/api/v1/orders -H 'Content-Type: application/json' -d '{"customerEmail":"a@b.com","items":[{"productId":1,"quantity":1}]}'
 ```
-✅ `HTTP/1.1 201`, and **one** of the catalog tabs prints a line:
+✅ `HTTP/1.1 201`, and **one** catalog tab prints:
 ```
 c.s.catalog.common.ServedByFilter : >>> catalog:8091 handling GET /api/v1/products/1
 ```
-Send it again. ✅ This time the **other** catalog tab prints it. The `order` tab shows who answered:
+Send it again. ✅ The **other** catalog tab prints the line. The `order` tab shows who answered:
 ```
 Product 1 served by catalog:8091
 Product 1 served by catalog:8191
 ```
-✅ Six POSTs give A, B, A, B, A, B: 3 lines in each catalog tab. Either copy may go first.
+✅ Six POSTs give A, B, A, B, A, B. Either copy may go first.
 
-**What happened on each POST**
-1. You called `order`.
-2. `order` asked for `http://catalog/api/v1/products/1`.
-3. The load balancer inside `order` took the next copy in its list.
-4. That copy logged the request and answered, and `order` saved the order.
+**What happened on each POST:** `OrderService` called `CatalogClient`, which called the Feign interface
+`CatalogApi.getProduct(1)`. Feign asked the load balancer for the next copy of `catalog`, sent the GET
+there, and returned the answer as a `ProductDto`. Then `order` saved the order.
 
-## 7. Experiments: strategies
+## 8. Experiments
 
-Start copy C too (tab 4).
-
-The demo endpoint calls catalog 12 times (change with `?calls=`, up to 100):
+### E1. See exactly what Feign sends
+Stop `order` (Ctrl+C) and start it with request logging on:
 ```bash
-curl "localhost:8092/api/v1/lb-demo?calls=12"
+cd shoplite/order && ./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.cloud.openfeign.client.config.catalog.logger-level=full --logging.level.com.shoplite.order.client.CatalogApi=DEBUG"
 ```
-Example answer (shortened):
-```json
-{"strategy":"round robin (default)",
- "instancesInRegistry":["catalog:8091 (weight 1)","catalog:8191 (weight 1)","catalog:8291 (weight 1)"],
- "totals":{"catalog:8091":4,"catalog:8191":4,"catalog:8291":4},
- "sequence":["catalog:8191","catalog:8291","catalog:8091","catalog:8191", "..."]}
+Send the POST from section 7. ✅ The `order` tab now shows the request Feign built from the interface:
 ```
+[CatalogApi#getProduct] ---> GET http://catalog/api/v1/products/1 HTTP/1.1
+[CatalogApi#getProduct] <--- HTTP/1.1 200 (42ms)
+[CatalogApi#getProduct] x-served-by: catalog:8191
+[CatalogApi#getProduct] {"id":1,"sku":"KB-001","name":"Mechanical Keyboard", ...}
+```
+You never wrote that URL, header handling or JSON parsing.
 
-### E1. Round robin (default)
-✅ Three instances listed, `totals` 4 / 4 / 4, and `sequence` repeats the same cycle.
-The cycle can start at any copy.
-
-### E2. Random
-Stop `order` (Ctrl+C) and start it with:
+### E2. The lesson 03 strategies still work
+Start `order` with `--lb.strategy=random`, as in lesson 03, and call:
 ```bash
-cd shoplite/order && ./mvnw spring-boot:run -Dspring-boot.run.arguments=--lb.strategy=random
+curl "localhost:8092/api/v1/lb-demo?calls=60"
 ```
-✅ 12 calls are usually **uneven** (one of our runs: 3 / 7 / 2) with repeats in a row.
-✅ With `?calls=60` it evens out (our run: 21 / 19 / 20).
+✅ `"strategy":"random"` and an uneven split (our run, with three copies: 19 / 16 / 25).
 
-### E3. Weighted
-Restart copy C with a weight of 3:
+For weighted, start copy C with a weight, then `order` with the weighted setting:
 ```bash
 cd shoplite/catalog && ./mvnw spring-boot:run -Dspring-boot.run.arguments="--server.port=8291 --eureka.instance.metadata-map.weight=3"
 ```
-Restart `order` with:
 ```bash
 cd shoplite/order && ./mvnw spring-boot:run -Dspring-boot.run.arguments=--spring.cloud.loadbalancer.configurations=weighted
 ```
-✅ `?calls=50` gives 10 / 10 / **30**: shares follow the weights 1 : 1 : 3.
+✅ `?calls=50` gives 10 / 10 / **30**.
 
-Now restart `order` **without** the argument. ✅ The split is equal again, although copy C still says
-weight 3. A weight is only a label until the weighted setting reads it.
-
-## 8. Failure scenarios
+## 9. Failure scenarios
 
 Run with **two copies** (A and B) and default `order`. After each scenario, start whatever you stopped
-and wait 15 seconds. This loop sends an order every 2 seconds so you can watch the behaviour change:
+and wait 15 seconds. This loop sends an order every 2 seconds:
 ```bash
 for i in $(seq 20); do curl -s -o /dev/null -w "%{http_code} %{time_total}s\n" -X POST localhost:8092/api/v1/orders -H 'Content-Type: application/json' -d '{"customerEmail":"a@b.com","items":[{"productId":1,"quantity":1}]}'; sleep 2; done
 ```
-`201` = order saved, `503` = "catalog is unavailable". The times below are from our runs with this
-project's short timers; yours will differ by a few seconds.
+`201` = order saved, `503` = "catalog is unavailable". Times are from our runs with this project's
+short timers; yours will differ by a few seconds.
 
 | # | Scenario | What you see |
 |---|----------|--------------|
-| F1 | One copy stopped cleanly | maybe a `503` or so right away, then all `201` |
-| F2 | One copy crashes | every other order `503` for about 20s, then all `201` |
-| F3 | One copy freezes | every other order slow (3s) and `503`, for about 20s |
+| F1 | One copy stopped cleanly | maybe one `503` right away, then all `201` |
+| F2 | One copy crashes | every other order `503` for about 20 to 30s, then all `201` |
+| F3 | One copy freezes | every other order slow (3s) and `503`, until it is removed |
 | F4 | Eureka down | orders keep working |
 | F5 | Eureka down **and** a copy crashes | every other order `503` until Eureka is back |
 | F6 | Order with two items, one copy just crashed | whole order `503`, nothing saved |
@@ -202,38 +295,35 @@ project's short timers; yours will differ by a few seconds.
 
 ### F1. One copy stopped cleanly
 Press **Ctrl+C** in copy B, then start the loop.
-✅ All orders go to A. ❌ One may fail in the first seconds (our run: 1 of 19).
-
-**Why:** B tells Eureka goodbye, but `order` holds a cached list that is a few seconds old.
+✅ All orders go to A. ❌ One may fail in the first seconds (our run: 1 of 15).
+**Why:** B says goodbye to Eureka, but `order` holds a cached list that is a few seconds old.
 Start B again: ✅ it gets traffic again with no change to `order`.
 
 ### F2. One copy crashes
 ```bash
 lsof -ti tcp:8191 -sTCP:LISTEN | xargs kill -9
 ```
-❌ `503` each time the cycle reaches B. ✅ After about 20 to 40 seconds B leaves the list and all are `201`.
-The `order` tab shows `Call to catalog failed: I/O error ...`.
-
-**Why:** a killed process sends no goodbye. Eureka removes it only when its heartbeats stop for long
-enough. With default timers this takes minutes, not seconds.
+❌ `503` each time the cycle reaches B. ✅ After about 30 seconds B leaves the list and all are `201`.
+The `order` tab shows `Call to catalog failed: Connection refused executing GET http://catalog/...`.
+**Why:** a killed process sends no goodbye. Eureka removes it only when its heartbeats have stopped for
+long enough. With default timers this takes minutes, not seconds.
 
 ### F3. One copy freezes (alive, but not answering)
 ```bash
 kill -STOP $(lsof -ti tcp:8191 -sTCP:LISTEN)
 ```
-❌ `503 3.0s`: `order` waits for its 3 second read timeout. ✅ After about 20 seconds B is removed
-because its heartbeats stopped. Wake it up:
+❌ `503 3.0s`, and the log says `Read timed out executing GET ...`: Feign gave up after the 3 second
+`read-timeout` from `application.properties`. ✅ After about 30 seconds B is removed because its
+heartbeats stopped. Wake it up:
 ```bash
 kill -CONT $(lsof -ti tcp:8191 -sTCP:LISTEN)
 ```
 ✅ Within 20 seconds it registers again and takes turns.
-
-**Why:** without a timeout, every second request would hang and use up `order`'s threads.
+**Why:** without these two properties Feign waits 10 seconds to connect and 60 to read, so a frozen
+copy would tie up `order`'s threads.
 
 ### F4. Eureka down
-Press **Ctrl+C** in the Eureka tab.
-✅ Orders stay `201` and still alternate between A and B.
-
+Press **Ctrl+C** in the Eureka tab. ✅ Orders stay `201` and still alternate between A and B.
 **Why:** `order` keeps its own copy of the list. Eureka is not in the request path.
 
 ### F5. Eureka down and then a copy crashes
@@ -250,61 +340,60 @@ curl -s localhost:8092/api/v1/orders | grep -o '"totalElements":[0-9]*'
 curl -i -X POST localhost:8092/api/v1/orders -H 'Content-Type: application/json' -d '{"customerEmail":"a@b.com","items":[{"productId":1,"quantity":1},{"productId":2,"quantity":1}]}'
 ```
 ❌ `503`, and the count is unchanged.
-
 **Why:** two items mean two calls, so one goes to A and one to dead B. One failed call fails the whole
 order, and `order` saves only after every call succeeds.
 
 ### F7. All copies down
-Crash A and B, then start the loop.
-❌ All `503`. The log first says `I/O error ...` and, once Eureka has removed both,
-`No instances available for catalog`.
+Crash A and B, then start the loop. ❌ All `503`. The log first says `Connection refused ...` and, once
+Eureka has removed both, `[503] ... Load balancer does not contain an instance for the service catalog`.
 
 ### F8. Product does not exist
 ```bash
 curl -i -X POST localhost:8092/api/v1/orders -H 'Content-Type: application/json' -d '{"customerEmail":"a@b.com","items":[{"productId":9999,"quantity":1}]}'
 ```
 ❌ `422` "Product 9999 does not exist in catalog". This is **not** an outage: catalog answered correctly,
-and retrying another copy would not help.
+Feign raised a `404`, and `CatalogClient` translated it. Retrying another copy would not help.
 
-**The lesson:** load balancing spreads requests; it does **not** retry a failed one on another copy as
-set up here. Retries and circuit breakers come in Phase 3.
+**The lesson:** Feign makes the call easier to write, not safer. It does not retry or break the circuit
+(Phase 3). It gives you clear error types to map, which `CatalogClient` does.
 
-## 9. Stop everything
+## 10. Stop everything
 Press **Ctrl+C** in each tab: order, then the catalogs, then Eureka.
 To stop a service whose tab was closed, use its port:
 ```bash
-lsof -ti tcp:8291 -sTCP:LISTEN | xargs kill
+lsof -ti tcp:8191 -sTCP:LISTEN | xargs kill
 ```
 No output from this means everything is stopped:
 ```bash
 lsof -nP -iTCP:8761 -iTCP:8091 -iTCP:8191 -iTCP:8291 -iTCP:8092 -sTCP:LISTEN
 ```
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | Likely cause / fix |
 |---------|--------------------|
-| Fewer copies listed than you started | a copy is still starting, or wait 10 seconds and retry |
+| `order` fails at startup, `CatalogApi` bean not found | `@EnableFeignClients` missing on `OrderApplication` |
+| Every order returns `502` | the Feign path does not match catalog's; compare `@GetMapping` with catalog's controller |
+| `503` right after start | wait 10 seconds so `order` has fetched the list; check http://localhost:8761 |
+| Fewer copies listed than you started | a copy is still starting; wait 10 seconds |
 | No `>>>` line in a catalog tab | restart that copy so it runs the current code |
-| All calls go to one copy | only one copy is registered; check http://localhost:8761 |
-| Strategy still says round robin | restart `order` with the argument; it is read at startup |
-| `Port ... was already in use` | an old copy is running; stop it by port (step 9) |
-| `Access denied for user '..._app'` | run the setup in step 4, or set `DB_PASSWORD` |
+| `Port ... was already in use` | an old copy is running; stop it by port (section 10) |
+| `Access denied for user '..._app'` | run the setup in section 5, or set `DB_PASSWORD` |
 
-## 11. Check your understanding
-1. Where does the load balancer run, and who gives it the list?
-2. Why is random uneven for 12 calls but even for 60?
-3. When would you use weights?
-4. Why does a crash cause failures for longer than Ctrl+C?
-5. What replaced Ribbon?
+## 12. Check your understanding
+1. What problem does `@FeignClient` solve, and what do you write instead of HTTP code?
+2. Who chooses which copy of `catalog` gets the call: Feign or the load balancer?
+3. Why set `connect-timeout` and `read-timeout` for the client?
+4. A copy crashes. Does Feign retry the call on the other copy?
+5. Why does `CatalogClient` still exist when `CatalogApi` already makes the call?
 
 <details><summary>Answers</summary>
 
-1. Inside `order`. The list comes from the Eureka client.
-2. Chance evens out only over many tries.
-3. Copies of different size, or sending a small share to a new version.
-4. Ctrl+C deregisters, so only cached lists are stale. A killed process stays listed until its lease expires.
-5. Spring Cloud LoadBalancer.
+1. Repeated request-building and JSON code. You write an interface; Feign generates the client.
+2. The load balancer (lesson 03). Feign asks it for a copy.
+3. The defaults are 10s and 60s, so a frozen copy would block `order` for a long time.
+4. No. Retries and circuit breakers come in Phase 3.
+5. It translates Feign exceptions into our own, so the rest of `order` does not know Feign exists.
 </details>
 
 Short heartbeats, fast caches and disabled self-preservation are **learning settings**; do not copy them
