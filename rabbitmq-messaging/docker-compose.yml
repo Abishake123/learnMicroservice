@@ -1,0 +1,19 @@
+# Only the BROKER runs in Docker. catalog-service and order-service run natively
+# (java -jar) and connect to it on localhost:5672.
+services:
+  rabbitmq:
+    image: rabbitmq:4-management   # includes the management UI
+    container_name: shoplite-rabbitmq
+    ports:
+      - "5672:5672"     # AMQP: what our services connect to
+      - "15672:15672"   # management UI: http://localhost:15672 (guest / guest)
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq   # queues survive a container restart
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  rabbitmq-data:
